@@ -12,12 +12,12 @@
 
 ## 源码结构
 
-- `android/`：原生 Android WebView 容器、sherpa-onnx Java 接口及全部离线资源。
+- `android/`：Kotlin + Jetpack Compose Material 3 界面、原生离线转换、sherpa-onnx Java 接口及全部离线资源。
 - `windows/`：Electron 主程序、页面、词典、字体及离线模型。
 
 ## 构建 Android APK
 
-要求：JDK 17 或 21、Android SDK 35、Gradle 8.13。
+要求：JDK 17、Android SDK 35、Gradle 8.13。
 
 1. 先运行根目录的 `prepare-assets.ps1` 下载官方语音模型和 Android AAR，并按脚本提示放入 Han-Nom Khai 字体。
 2. 在 `android/local.properties` 写入 `sdk.dir=你的 Android SDK 路径`。

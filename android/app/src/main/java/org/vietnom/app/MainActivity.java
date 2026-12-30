@@ -1,13 +1,9 @@
 package org.vietnom.app;
 
-import android.app.Activity;
+import androidx.activity.ComponentActivity;
 import android.content.res.AssetManager;
 import android.media.*;
 import android.os.Bundle;
-import android.os.Build;
-import android.graphics.Insets;
-import android.view.WindowInsets;
-import android.webkit.*;
 import android.widget.Toast;
 import android.speech.tts.TextToSpeech;
 import com.k2fsa.sherpa.onnx.*;
@@ -18,9 +14,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.*;
 import android.speech.tts.UtteranceProgressListener;
 
-public class MainActivity extends Activity {
+public class MainActivity extends ComponentActivity {
   private static final String DIR="vits-piper-vi_VN-vais1000-medium";
-  private WebView webView;
+  private final SpeechState speech = new SpeechState();
   private volatile OfflineTts tts;
   private volatile boolean loading;
   private AudioTrack track;
@@ -32,17 +28,7 @@ public class MainActivity extends Activity {
 
   @Override public void onCreate(Bundle state){
     super.onCreate(state);
-    webView=new WebView(this); setContentView(webView);
-    webView.setOnApplyWindowInsetsListener((view,insets)->{
-      int top,bottom;
-      if(Build.VERSION.SDK_INT>=30){Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());top=bars.top;bottom=bars.bottom;}
-      else{top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();}
-      view.setPadding(0,top,0,bottom);return insets;
-    });
-    WebSettings s=webView.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setAllowFileAccess(true);
-    webView.setWebViewClient(new WebViewClient()); webView.setWebChromeClient(new WebChromeClient());
-    webView.addJavascriptInterface(new SpeechBridge(),"AndroidTTS");
-    webView.loadUrl("file:///android_asset/viet-nom.html");
+    HomeKt.showHome(this, speech, new SpeechBridge());
     systemTts=new TextToSpeech(this,status->{if(status==TextToSpeech.SUCCESS){int result=systemTts.setLanguage(Locale.ENGLISH);if(result==TextToSpeech.LANG_MISSING_DATA||result==TextToSpeech.LANG_NOT_SUPPORTED)systemTts.setLanguage(Locale.getDefault());systemTts.setSpeechRate(.9f);systemTts.setOnUtteranceProgressListener(new UtteranceProgressListener(){public void onStart(String id){}public void onDone(String id){CountDownLatch l=speechWaiters.remove(id);if(l!=null)l.countDown();}public void onError(String id){onDone(id);}});systemTtsReady=true;}});
   }
 
@@ -88,8 +74,7 @@ public class MainActivity extends Activity {
   }
 
   private void setSpeechUi(boolean busy,String label){
-    if(webView==null)return;String safe=JSONObject.quote(label);
-    runOnUiThread(()->webView.evaluateJavascript("window.setSpeechState&&window.setSpeechState("+busy+","+safe+")",null));
+    runOnUiThread(() -> speech.setBusy(busy));
   }
 
   private String localizeForeignPronunciation(String text){
@@ -108,15 +93,13 @@ public class MainActivity extends Activity {
   }
 
   public class SpeechBridge {
-    @JavascriptInterface public void speakSegments(String json){
+    public void speakSegments(String json){
       if(!speaking.compareAndSet(false,true)){toast("正在朗读，请稍候");return;}
       setSpeechUi(true,tts==null?"正在准备语音…":"正在朗读…");
       speechExecutor.execute(()->{try{JSONArray segments=new JSONArray(json);for(int i=0;i<segments.length();i++){JSONObject segment=segments.getJSONObject(i);String text=segment.getString("text");if(text.trim().isEmpty())continue;if("foreign".equals(segment.getString("type"))&&systemTtsReady){String id="foreign-"+System.nanoTime();CountDownLatch latch=new CountDownLatch(1);speechWaiters.put(id,latch);runOnUiThread(()->systemTts.speak(text,TextToSpeech.QUEUE_FLUSH,null,id));latch.await(30,TimeUnit.SECONDS);}else{if(!ensureTts())return;setSpeechUi(true,"正在朗读…");GeneratedAudio audio=tts.generate(text,0,.93f);play(audio);}}}catch(Throwable e){toast("语音生成失败："+e.getClass().getSimpleName());}finally{speaking.set(false);setSpeechUi(false,"▶ 朗读越南语");}});
     }
-    @JavascriptInterface public boolean isAvailable(){return true;}
   }
 
-  @Override public void onBackPressed(){if(webView.canGoBack())webView.goBack();else super.onBackPressed();}
-  @Override protected void onDestroy(){speechExecutor.shutdownNow();if(track!=null){try{track.stop();track.release();}catch(Exception ignored){}}if(tts!=null)tts.release();if(systemTts!=null){systemTts.stop();systemTts.shutdown();}webView.destroy();super.onDestroy();}
+  @Override protected void onDestroy(){speechExecutor.shutdownNow();if(track!=null){try{track.stop();track.release();}catch(Exception ignored){}}if(tts!=null)tts.release();if(systemTts!=null){systemTts.stop();systemTts.shutdown();}super.onDestroy();}
 }
 
