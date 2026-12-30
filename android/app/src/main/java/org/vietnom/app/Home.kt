@@ -63,7 +63,7 @@ private fun About() {
     val uri = LocalUriHandler.current
     Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(14.dp)) {
         Text("越喃 · Việt Nôm", style = MaterialTheme.typography.headlineMedium)
-        Text("2.0.0-alpha09   /   汉喃转换实验室")
+        Text("2.0.0-alpha10   /   汉喃转换实验室")
         InfoDeck()
         Text("词典资料仅供研究与教育使用")
         TextButton({ uri.openUri("https://huggingface.co/hynt/Zipformer-30M-RNNT-6000h") }) {

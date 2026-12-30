@@ -21,6 +21,18 @@ class Dictionary(assets: AssetManager) {
     private val aliases = "òa óa ỏa õa ọa òe óe ỏe õe ọe ùy úy ủy ũy ụy".split(" ")
         .zip("oà oá oả oã oạ oè oé oẻ oẽ oẹ uỳ uý uỷ uỹ uỵ".split(" "))
 
+    // Only move the tone in open syllables. Keep qu + y and closed syllables intact.
+    private val spellings = (aliases + aliases.map { it.second to it.first }).toMap()
+    private fun alternate(s: String): String? {
+        if (s.length == 2 && s[0] in "hklmst") {
+            val series = "iíìỉĩịyýỳỷỹỵ"
+            val n = series.indexOf(s[1])
+            if (n >= 0) return s.take(1) + series[(n + 6) % 12]
+        }
+        if (s.startsWith("qu")) return null
+        return spellings[s.takeLast(2)]?.let { s.dropLast(2) + it }
+    }
+
     private fun nfc(value: String) = Normalizer.normalize(value, Normalizer.Form.NFC)
 
     init {
@@ -38,6 +50,23 @@ class Dictionary(assets: AssetManager) {
             lines.map { it.trim() }.filter { it.startsWith("[") }
                 .forEach { add(JSONArray(it.removeSuffix(","))) }
         }
+        // Add missing forms only. Never replace a recorded reading or its candidates.
+        val additions = sortedMapOf<String, List<String>>()
+        for (key in entries.keys.sorted()) {
+            val variants = mutableListOf(key)
+            for (part in word.findAll(key)) {
+                val alt = alternate(part.value) ?: continue
+                val count = variants.size
+                for (i in 0 until count) {
+                    val variant = variants[i].replaceRange(part.range, alt)
+                    variants.add(variant)
+                    if (variant !in entries && variant !in additions)
+                        additions[variant] = entries.getValue(key)
+                }
+            }
+        }
+        entries.putAll(additions)
+        singles.addAll(additions.keys.filter { ' ' !in it })
         lengths = entries.keys.map { it.length }.distinct().sortedDescending()
     }
 
@@ -113,8 +142,7 @@ class Dictionary(assets: AssetManager) {
         }
         units.forEachIndexed { i, m ->
             val key = m.value.lowercase(vi)
-            val foreign = word.matches(key) && key !in singles && !vietnamese(key) &&
-                aliases.none { (a,b) -> a in key && key.replaceFirst(a,b) in singles }
+            val foreign = word.matches(key) && key !in singles && !vietnamese(key)
             val until = units.getOrNull(i+1)?.range?.first ?: source.length
             val type = if (foreign) "foreign" else "vietnamese"
             if (type != engine || m.range.first - groupStart >= 300) flush(m.range.first)
