@@ -21,7 +21,40 @@ jobs:
       - shell: pwsh
         run: ./prepare-assets.ps1
       - run: gradle -p android :app:assembleRelease
+      - name: Sign and verify with HanNom
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          KEYSTORE: ${{ secrets.HANNOM_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.HANNOM_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          src=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$src"
+          mkdir -p dist
+          if [[ -z "$KEYSTORE" && -z "$STORE_PASS" ]]; then
+            echo "::warning::HanNom secrets not configured. Unsigned APK only."
+            cp "$src" dist/Viet-Nom-UNSIGNED.apk
+            exit 0
+          fi
+          : "${KEYSTORE:?Missing HANNOM_KEYSTORE_BASE64}"
+          : "${STORE_PASS:?Missing HANNOM_PASSWORD}"
+          ks="$(mktemp "$RUNNER_TEMP/hannom.XXXXXX")"
+          trap 'rm -f "$ks"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$ks"
+          unset KEYSTORE
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          out=dist/Viet-Nom-arm64.apk
+          "$signer" sign --ks "$ks" --ks-type PKCS12 --ks-key-alias hannom \
+            --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --out "$out" "$src"
+          unset STORE_PASS
+          "$signer" verify --verbose --print-certs "$out" | tee "$RUNNER_TEMP/cert.txt"
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: b2094eac18a3e5027d3cb4bb08cd257ff5bb82726fa1e7063bf64cd268b1f93a' "$RUNNER_TEMP/cert.txt"
+          sha256sum "$out"
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
         with:
           name: Viet-Nom-Compose
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: dist/*.apk
+          if-no-files-found: error

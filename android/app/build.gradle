@@ -22,7 +22,6 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug
         }
     }
     androidResources { ignoreAssetsPattern = "viet-nom.html:!.svn:!.git:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
