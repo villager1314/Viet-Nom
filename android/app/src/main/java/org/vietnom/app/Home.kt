@@ -9,7 +9,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.*
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.delay
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,35 +32,120 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class SpeechState {
-    var busy by mutableStateOf(false)
+    var label by mutableStateOf("")
+}
+
+private const val sample = "Tôi yêu tiếng Việt và văn hóa Việt Nam."
+
+@Composable
+private fun Setting(title: String, checked: Boolean, update: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f))
+        Switch(checked, update)
+    }
+}
+
+@Composable
+private fun About() {
+    val uri = LocalUriHandler.current
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(14.dp)) {
+        Text("越喃 · Việt Nôm", style = MaterialTheme.typography.headlineMedium)
+        Text("2.0.0-alpha02   /   汉喃转换实验室")
+        Text("让越南语，回到汉喃字的笔画里。", style = MaterialTheme.typography.titleLarge)
+        Text("输入现代越南语，获得汉喃转换建议，并聆听越南语读音。")
+        listOf("常用字优先" to "同一个国语字可对应多个汉喃字，默认显示词典中的首选常用字。",
+            "关于读音" to "越南语使用内置模型离线朗读。外来词交给手机系统语音，联网情况取决于系统语音服务。",
+            "生僻字显示" to "内置 Han-Nom Khai 字体，支持部分 Unicode 扩展区字符。"
+        ).forEach { (title, detail) ->
+            ElevatedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text(detail, Modifier.padding(top = 6.dp))
+                }
+            }
+        }
+        Text("词典资料仅供研究与教育使用")
+        TextButton({ uri.openUri("https://www.hannom-rcv.org/converter/?uiLang=zh") }) {
+            Text("词典来源 · 汉喃研究与应用会转换器 ↗")
+        }
+        TextButton({ uri.openUri("https://github.com/villager1314/Viet-Nom") }) { Text("GitHub · Viet-Nom ↗") }
+    }
 }
 
 fun showHome(activity: MainActivity, speech: SpeechState, bridge: MainActivity.SpeechBridge) {
     activity.enableEdgeToEdge()
+    val prefs = activity.getSharedPreferences("reader", 0)
     activity.setContent {
-        val dark = isSystemInDarkTheme()
+        var page by rememberSaveable { mutableIntStateOf(0) }
+        var dynamic by remember { mutableStateOf(prefs.getBoolean("dynamic", true)) }
+        var mode by remember { mutableIntStateOf(prefs.getInt("mode", 0)) }
+        var size by remember { mutableFloatStateOf(prefs.getFloat("size", 30f)) }
+        var rate by remember { mutableFloatStateOf(prefs.getFloat("rate", .93f)) }
+        val dark = if (mode == 0) isSystemInDarkTheme() else mode == 2
         val colors = when {
-            Build.VERSION.SDK_INT >= 31 && dark -> dynamicDarkColorScheme(activity)
-            Build.VERSION.SDK_INT >= 31 -> dynamicLightColorScheme(activity)
-            dark -> darkColorScheme(primary = Color(0xFF85D5BE), primaryContainer = Color(0xFF004F43),
-                onPrimaryContainer = Color(0xFFBBF7E6), background = Color(0xFF101513))
-            else -> lightColorScheme(primary = Color(0xFF006B58), primaryContainer = Color(0xFFC4F1E2),
-                onPrimaryContainer = Color(0xFF00382D), background = Color(0xFFF5FAF7))
+            dynamic && Build.VERSION.SDK_INT >= 31 && dark -> dynamicDarkColorScheme(activity)
+            dynamic && Build.VERSION.SDK_INT >= 31 -> dynamicLightColorScheme(activity)
+            dark -> darkColorScheme(primary = Color(0xFFFFB4A7), onPrimary = Color(0xFF5B190F),
+                primaryContainer = Color(0xFF512D28), onPrimaryContainer = Color(0xFFFFEAE4),
+                background = Color(0xFF191311), surfaceContainerLow = Color(0xFF241E1B))
+            else -> lightColorScheme(primary = Color(0xFF993B2F), primaryContainer = Color(0xFFF5E6D5),
+                onPrimaryContainer = Color(0xFF3A251F), background = Color(0xFFFFFBF5),
+                surfaceContainerLow = Color(0xFFF6F1E9))
         }
         MaterialTheme(colorScheme = colors) {
-            Surface(Modifier.fillMaxSize(), color = colors.background) {
-                Translator(speech.busy, bridge::speakSegments)
+            val holder = rememberSaveableStateHolder()
+            BackHandler(page != 0) { page = 0 }
+            Scaffold(containerColor = colors.background, bottomBar = {
+                NavigationBar {
+                    listOf("转换" to Icons.Default.Edit, "设置" to Icons.Default.Settings,
+                        "关于" to Icons.Default.Info).forEachIndexed { i, (name, icon) ->
+                        NavigationBarItem(page == i, { page = i }, { Icon(icon, null) }, label = { Text(name) })
+                    }
+                }
+            }) { insets ->
+                Box(Modifier.padding(insets).consumeWindowInsets(insets).imePadding()) {
+                    holder.SaveableStateProvider(page) {
+                        when (page) {
+                            0 -> Translator(speech.label, size) { bridge.speakSegments(it, rate) }
+                            1 -> Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                                Arrangement.spacedBy(16.dp)) {
+                                Text("设置", style = MaterialTheme.typography.headlineMedium)
+                                if (Build.VERSION.SDK_INT >= 31) Setting("壁纸动态取色", dynamic) {
+                                    dynamic = it
+                                    prefs.edit().putBoolean("dynamic", it).apply()
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("跟随系统", "浅色", "深色").forEachIndexed { i, name ->
+                                        FilterChip(mode == i, {
+                                            mode = i
+                                            prefs.edit().putInt("mode", i).apply()
+                                        }, { Text(name) })
+                                    }
+                                }
+                                Text("汉喃字号   ${size.toInt()} sp")
+                                Slider(size, { size = it }, valueRange = 20f..48f, steps = 13,
+                                    onValueChangeFinished = { prefs.edit().putFloat("size", size).apply() })
+                                Text("朗读速度   %.2f ×".format(rate))
+                                Slider(rate, { rate = it }, valueRange = .6f..1.5f,
+                                    onValueChangeFinished = { prefs.edit().putFloat("rate", rate).apply() })
+                            }
+                            else -> About()
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun Translator(busy: Boolean, speak: (String) -> Unit) {
+private fun Translator(label: String, size: Float, speak: (String) -> Unit) {
     val assets = LocalContext.current.assets
     val clipboard = LocalClipboardManager.current
     val colors = MaterialTheme.colorScheme
-    var input by rememberSaveable { mutableStateOf("") }
+    var input by rememberSaveable { mutableStateOf(sample) }
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied, input) { if (copied) { delay(1400); copied = false } }
     var large by rememberSaveable { mutableStateOf(false) }
     var dictionary by remember { mutableStateOf<Dictionary?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -86,9 +177,9 @@ private fun Translator(busy: Boolean, speak: (String) -> Unit) {
                 Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${input.length} / 800", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                     FilledTonalButton(onClick = { engine?.let { speak(it.segments(input)) } },
-                        enabled = !busy && engine != null && input.isNotBlank()) {
+                        enabled = label.isEmpty() && engine != null && input.isNotBlank()) {
                         Icon(Icons.Default.PlayArrow, null)
-                        Text(if (busy) "朗读中…" else "朗读")
+                        Text(label.ifEmpty { "朗读" })
                     }
                 }
             }
@@ -105,10 +196,15 @@ private fun Translator(busy: Boolean, speak: (String) -> Unit) {
                     Text(output.ifEmpty { "转换结果会显示在这里" },
                         Modifier.fillMaxWidth().heightIn(min = 112.dp).padding(vertical = 12.dp),
                         fontFamily = if (output.isEmpty()) null else font,
-                        fontSize = if (output.isEmpty()) 16.sp else if (large) 40.sp else 30.sp,
-                        lineHeight = if (large) 56.sp else 44.sp)
+                        fontSize = if (output.isEmpty()) 16.sp else if (large) (size + 10).sp else size.sp,
+                        lineHeight = (size + if (large) 24 else 14).sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Canvas(Modifier.size(8.dp)) {
+                        drawCircle(if (failed || (result?.foreign ?: 0) + (result?.unknown ?: 0) > 0)
+                            colors.error else colors.primary)
+                    }
+                    Spacer(Modifier.width(8.dp))
                     Text(when {
                         failed -> "词典加载失败"
                         result == null -> "正在加载词典…"
@@ -116,21 +212,29 @@ private fun Translator(busy: Boolean, speak: (String) -> Unit) {
                         result.foreign + result.unknown == 0 -> "全部匹配"
                         else -> "外来词 ${result.foreign} · 未收词 ${result.unknown}"
                     }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    Button(onClick = { clipboard.setText(AnnotatedString(output)) },
-                        enabled = output.isNotEmpty()) { Text("复制结果") }
+                    Button(onClick = { clipboard.setText(AnnotatedString(output)); copied = true },
+                        enabled = output.isNotEmpty()) { Text(if (copied) "已复制" else "复制结果") }
                 }
             }
         }
     }
-    BoxWithConstraints(Modifier.safeDrawingPadding().imePadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 720.dp
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), gap) {
-            Text("越喃  ·  Việt Nôm", style = MaterialTheme.typography.headlineMedium, color = colors.primary)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Image(painterResource(R.drawable.nom_logo), null, Modifier.size(60.dp).clip(RoundedCornerShape(16.dp)))
+                Column {
+                    Text("越喃 · Việt Nôm", style = MaterialTheme.typography.headlineSmall, color = colors.primary)
+                    Text("CHỮ NÔM  ·  𡦂喃", fontFamily = font, style = MaterialTheme.typography.titleMedium)
+                }
+            }
             if (wide) Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
                 editor(Modifier.weight(1f))
+                Icon(Icons.Default.ArrowForward, "转为汉喃字", Modifier.align(Alignment.CenterVertically), tint = colors.primary)
                 reader(Modifier.weight(1f))
             } else {
                 editor(Modifier.fillMaxWidth())
+                Icon(Icons.Default.KeyboardArrowDown, "转为汉喃字", Modifier.align(Alignment.CenterHorizontally), tint = colors.primary)
                 reader(Modifier.fillMaxWidth())
             }
         }

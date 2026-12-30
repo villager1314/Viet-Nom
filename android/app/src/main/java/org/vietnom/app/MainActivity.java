@@ -74,7 +74,7 @@ public class MainActivity extends ComponentActivity {
   }
 
   private void setSpeechUi(boolean busy,String label){
-    runOnUiThread(() -> speech.setBusy(busy));
+    runOnUiThread(() -> speech.setLabel(busy ? label : ""));
   }
 
   private String localizeForeignPronunciation(String text){
@@ -93,10 +93,10 @@ public class MainActivity extends ComponentActivity {
   }
 
   public class SpeechBridge {
-    public void speakSegments(String json){
+    public void speakSegments(String json, float speed){
       if(!speaking.compareAndSet(false,true)){toast("正在朗读，请稍候");return;}
       setSpeechUi(true,tts==null?"正在准备语音…":"正在朗读…");
-      speechExecutor.execute(()->{try{JSONArray segments=new JSONArray(json);for(int i=0;i<segments.length();i++){JSONObject segment=segments.getJSONObject(i);String text=segment.getString("text");if(text.trim().isEmpty())continue;if("foreign".equals(segment.getString("type"))&&systemTtsReady){String id="foreign-"+System.nanoTime();CountDownLatch latch=new CountDownLatch(1);speechWaiters.put(id,latch);runOnUiThread(()->systemTts.speak(text,TextToSpeech.QUEUE_FLUSH,null,id));latch.await(30,TimeUnit.SECONDS);}else{if(!ensureTts())return;setSpeechUi(true,"正在朗读…");GeneratedAudio audio=tts.generate(text,0,.93f);play(audio);}}}catch(Throwable e){toast("语音生成失败："+e.getClass().getSimpleName());}finally{speaking.set(false);setSpeechUi(false,"▶ 朗读越南语");}});
+      speechExecutor.execute(()->{try{JSONArray segments=new JSONArray(json);for(int i=0;i<segments.length();i++){JSONObject segment=segments.getJSONObject(i);String text=segment.getString("text");if(text.trim().isEmpty())continue;if("foreign".equals(segment.getString("type"))&&systemTtsReady){setSpeechUi(true,"正在朗读…");String id="foreign-"+System.nanoTime();CountDownLatch latch=new CountDownLatch(1);speechWaiters.put(id,latch);runOnUiThread(()->{systemTts.setSpeechRate(speed);systemTts.speak(text,TextToSpeech.QUEUE_FLUSH,null,id);});latch.await(30,TimeUnit.SECONDS);}else{if(!ensureTts())return;setSpeechUi(true,"正在朗读…");GeneratedAudio audio=tts.generate(text,0,speed);play(audio);}}}catch(Throwable e){toast("语音生成失败："+e.getClass().getSimpleName());}finally{speaking.set(false);setSpeechUi(false,"▶ 朗读越南语");}});
     }
   }
 

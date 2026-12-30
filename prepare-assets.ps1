@@ -18,6 +18,19 @@ if (!(Test-Path $aar)) {
   Invoke-WebRequest 'https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.4/sherpa-onnx-1.13.4.aar' -OutFile $aar
 }
 
-Write-Host '模型和 Android sherpa-onnx AAR 已准备完成。'
-Write-Host '请将 Han-Nom Khai 字体命名为 han-nom-khai.ttf，分别复制到 android/app/src/main/assets 与 windows/assets。'
 
+$apk = Join-Path $download 'viet-nom-v1.0.11.apk'
+if (!(Test-Path $apk)) {
+  Invoke-WebRequest 'https://github.com/villager1314/Viet-Nom/releases/download/v1.0.11/viet-nom-v1.0.11.apk' -OutFile $apk
+}
+if ((Get-FileHash $apk -Algorithm SHA256).Hash -ne '86a10f8783841939d035610d25e916b1774de8ace4d98cd0398b4aaf3124ff4d') { throw 'Unexpected v1.0.11 APK checksum' }
+$main = Join-Path $root 'android/app/src/main'
+$zip = [IO.Compression.ZipFile]::OpenRead($apk)
+try {
+  foreach ($entry in @('assets/han-nom-khai.ttf', 'assets/app-icon.png')) {
+    $target = if ($entry.EndsWith('.png')) { 'res/drawable-nodpi/nom_logo.png' } else { $entry }
+    $dest = Join-Path $main $target
+    New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($entry), $dest, $true)
+  }
+} finally { $zip.Dispose() }

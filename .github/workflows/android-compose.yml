@@ -20,17 +20,8 @@ jobs:
           gradle-version: '8.13'
       - shell: pwsh
         run: ./prepare-assets.ps1
-      - name: Restore original typeface from Android release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ ! -s android/app/src/main/assets/han-nom-khai.ttf ]; then
-            tag=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(any(.assets[]; .name=="viet-nom-v1.0.11.apk")) | .tag_name' | head -1)
-            gh release download "$tag" -p viet-nom-v1.0.11.apk
-            unzip -o viet-nom-v1.0.11.apk assets/han-nom-khai.ttf -d android/app/src/main
-          fi
-      - run: gradle -p android :app:assembleDebug
+      - run: gradle -p android :app:assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: Viet-Nom-Compose
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/app-release.apk

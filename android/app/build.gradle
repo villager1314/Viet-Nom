@@ -15,8 +15,8 @@ android {
         applicationId 'org.vietnom.app'
         minSdk 24
         targetSdk 35
-        versionCode 13
-        versionName '2.0.0-alpha01'
+        versionCode 14
+        versionName '2.0.0-alpha02'
         ndk { abiFilters 'arm64-v8a' }
     }
     buildTypes {
@@ -25,7 +25,8 @@ android {
             signingConfig signingConfigs.debug
         }
     }
-    androidResources { noCompress 'onnx', 'json', 'txt', 'dat' }
+    androidResources { ignoreAssetsPattern = "viet-nom.html:!.svn:!.git:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+         noCompress 'onnx', 'json', 'txt', 'dat' }
 }
 
 kotlin { jvmToolchain(17) }
@@ -39,3 +40,26 @@ dependencies {
     implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.2.0'
 }
 
+
+def generatedIcons = layout.buildDirectory.dir("generated/nomRes")
+android.sourceSets.main.res.srcDir(generatedIcons)
+def monochrome = tasks.register("generateNomSilhouette") {
+    def logo = file("src/main/res/drawable-nodpi/nom_logo.png")
+    inputs.file(logo)
+    outputs.dir(generatedIcons)
+    doLast {
+        def src = javax.imageio.ImageIO.read(logo)
+        def out = new java.awt.image.BufferedImage(src.width, src.height, 2)
+        for (int y = 0; y < src.height; y++) {
+            for (int x = 0; x < src.width; x++) {
+                int green = (src.getRGB(x, y) >> 8) & 255
+                int alpha = Math.max(0, Math.min(255, (220 - green) * 2))
+                out.setRGB(x, y, (alpha << 24) | 0xffffff)
+            }
+        }
+        def dest = generatedIcons.get().file("drawable-nodpi/nom_mono.png").asFile
+        dest.parentFile.mkdirs()
+        javax.imageio.ImageIO.write(out, "png", dest)
+    }
+}
+tasks.named("preBuild").configure { dependsOn(monochrome) }
