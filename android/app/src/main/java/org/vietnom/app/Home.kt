@@ -7,7 +7,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextDecoration
+import java.text.Normalizer
+import android.content.Intent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.activity.compose.BackHandler
@@ -33,6 +37,13 @@ import kotlinx.coroutines.withContext
 
 class SpeechState {
     var label by mutableStateOf("")
+    var start by mutableIntStateOf(-1)
+    var end by mutableIntStateOf(-1)
+    fun mark(from: Int, until: Int) {
+        start = from
+        end = until
+        if (from >= 0) label = "朗读中"
+    }
 }
 
 private const val sample = "Tôi yêu tiếng Việt và văn hóa Việt Nam."
@@ -50,7 +61,7 @@ private fun About() {
     val uri = LocalUriHandler.current
     Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(14.dp)) {
         Text("越喃 · Việt Nôm", style = MaterialTheme.typography.headlineMedium)
-        Text("2.0.0-alpha02   /   汉喃转换实验室")
+        Text("2.0.0-alpha03   /   汉喃转换实验室")
         Text("让越南语，回到汉喃字的笔画里。", style = MaterialTheme.typography.titleLarge)
         Text("输入现代越南语，获得汉喃转换建议，并聆听越南语读音。")
         listOf("常用字优先" to "同一个国语字可对应多个汉喃字，默认显示词典中的首选常用字。",
@@ -75,6 +86,11 @@ private fun About() {
 fun showHome(activity: MainActivity, speech: SpeechState, bridge: MainActivity.SpeechBridge) {
     activity.enableEdgeToEdge()
     val prefs = activity.getSharedPreferences("reader", 0)
+    val selected = if (activity.intent.action == Intent.ACTION_PROCESS_TEXT)
+        activity.intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString() else null
+    val initial = selected?.take(800)?.dropLastWhile { it.isHighSurrogate() } ?: sample
+    if (selected != null && selected.length > 800)
+        android.widget.Toast.makeText(activity,"已取选文前 800 个字符",android.widget.Toast.LENGTH_LONG).show()
     activity.setContent {
         var page by rememberSaveable { mutableIntStateOf(0) }
         var dynamic by remember { mutableStateOf(prefs.getBoolean("dynamic", true)) }
@@ -106,7 +122,7 @@ fun showHome(activity: MainActivity, speech: SpeechState, bridge: MainActivity.S
                 Box(Modifier.padding(insets).consumeWindowInsets(insets).imePadding()) {
                     holder.SaveableStateProvider(page) {
                         when (page) {
-                            0 -> Translator(speech.label, size) { bridge.speakSegments(it, rate) }
+                            0 -> Translator(speech, initial, size, bridge::stop) { bridge.speakSegments(it, rate) }
                             1 -> Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
                                 Arrangement.spacedBy(16.dp)) {
                                 Text("设置", style = MaterialTheme.typography.headlineMedium)
@@ -139,11 +155,11 @@ fun showHome(activity: MainActivity, speech: SpeechState, bridge: MainActivity.S
 }
 
 @Composable
-private fun Translator(label: String, size: Float, speak: (String) -> Unit) {
+private fun Translator(speech: SpeechState, initial: String, size: Float, stop: () -> Unit, speak: (String) -> Unit) {
     val assets = LocalContext.current.assets
     val clipboard = LocalClipboardManager.current
     val colors = MaterialTheme.colorScheme
-    var input by rememberSaveable { mutableStateOf(sample) }
+    var input by rememberSaveable { mutableStateOf(initial) }
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied, input) { if (copied) { delay(1400); copied = false } }
     var large by rememberSaveable { mutableStateOf(false) }
@@ -159,7 +175,49 @@ private fun Translator(label: String, size: Float, speak: (String) -> Unit) {
     }
     val engine = dictionary
     val result = remember(input, engine) { engine?.convert(input) }
-    val output = result?.text.orEmpty()
+    val label = speech.label
+    val normalized = remember(input) { Normalizer.normalize(input, Normalizer.Form.NFC) }
+    val tokens = result?.tokens.orEmpty()
+    var choices by rememberSaveable { mutableStateOf(android.os.Bundle()) }
+    var picked by remember(input) { mutableIntStateOf(-1) }
+    val current = tokens.getOrNull(picked)
+    val from = speech.start
+    val until = speech.end
+    val highlight = SpanStyle(background = colors.primary, color = colors.onPrimary)
+    val display = buildAnnotatedString {
+        tokens.forEachIndexed { index, token ->
+            val value = choices.getString(index.toString()) ?: token.options.first()
+            val offset = length
+            append(value)
+            if (token.options.size > 1) {
+                addStyle(SpanStyle(textDecoration = TextDecoration.Underline), offset, length)
+                addLink(LinkAnnotation.Clickable("change$index") { picked = index }, offset, length)
+            }
+            if (token.start < until && token.end > from) addStyle(highlight, offset, length)
+        }
+    }
+    val output = display.text
+    if (current != null) {
+        AlertDialog(onDismissRequest = { picked = -1 },
+            title = { Text(normalized.substring(current.start,current.end)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    current.options.chunked(4).forEach { row ->
+                        Row {
+                            row.forEach { option ->
+                                TextButton(onClick = {
+                                    choices = android.os.Bundle(choices).apply { putString(picked.toString(), option) }
+                                    copied = false
+                                    picked = -1
+                                }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) {
+                                    Text(option, fontFamily = font, fontSize = 26.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }, confirmButton = { TextButton({ picked = -1 }) { Text("取消") } })
+    }
     val gap = Arrangement.spacedBy(16.dp)
     val shape = RoundedCornerShape(28.dp)
     val editor: @Composable (Modifier) -> Unit = { modifier ->
@@ -167,19 +225,27 @@ private fun Translator(label: String, size: Float, speak: (String) -> Unit) {
             Column(Modifier.padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("国语字 · Tiếng Việt", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    TextButton(onClick = { input = "" }, enabled = input.isNotEmpty()) { Text("清空") }
+                    TextButton(onClick = { input = ""; choices = android.os.Bundle() }, enabled = label.isEmpty() && input.isNotEmpty()) { Text("清空") }
                 }
-                TextField(input, { if (it.length <= 800) input = it }, Modifier.fillMaxWidth(),
+                TextField(input, { if (it.length <= 800 && input != it) { input = it; choices = android.os.Bundle() } }, Modifier.fillMaxWidth(),
+                    readOnly = label.isNotEmpty(),
+                    visualTransformation = VisualTransformation { original ->
+                        val styled = buildAnnotatedString {
+                            append(original)
+                            if (from >= 0 && until <= original.length && until > from) addStyle(highlight, from, until)
+                        }
+                        TransformedText(styled, OffsetMapping.Identity)
+                    },
                     minLines = 4, maxLines = 8, textStyle = MaterialTheme.typography.titleLarge,
                     placeholder = { Text("输入越南语，试试 Việt Nam") },
                     colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent,
                         unfocusedContainerColor = Color.Transparent))
                 Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${input.length} / 800", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                    FilledTonalButton(onClick = { engine?.let { speak(it.segments(input)) } },
-                        enabled = label.isEmpty() && engine != null && input.isNotBlank()) {
-                        Icon(Icons.Default.PlayArrow, null)
-                        Text(label.ifEmpty { "朗读" })
+                    Text(if (from >= 0 && until in (from+1)..normalized.length) normalized.substring(from, until) else "${input.length} / 800", Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                    FilledTonalButton(onClick = { if (label.isNotEmpty()) stop() else engine?.let { input = normalized; speak(it.segments(normalized)) } },
+                        enabled = label.isNotEmpty() || (engine != null && input.isNotBlank())) {
+                        if (label.isEmpty()) Icon(Icons.Default.PlayArrow, null)
+                        Text(if (label.isEmpty()) "朗读" else "$label · 停止")
                     }
                 }
             }
@@ -192,8 +258,9 @@ private fun Translator(label: String, size: Float, speak: (String) -> Unit) {
                     Text("汉喃字 · Hán Nôm", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     TextButton(onClick = { large = !large }) { Text(if (large) "标准字" else "大字") }
                 }
-                SelectionContainer {
-                    Text(output.ifEmpty { "转换结果会显示在这里" },
+                if (tokens.any { it.options.size > 1 }) Text("点击下划线处换字", style = MaterialTheme.typography.labelMedium)
+                Box {
+                    Text(if (output.isEmpty()) AnnotatedString("转换结果会显示在这里") else display,
                         Modifier.fillMaxWidth().heightIn(min = 112.dp).padding(vertical = 12.dp),
                         fontFamily = if (output.isEmpty()) null else font,
                         fontSize = if (output.isEmpty()) 16.sp else if (large) (size + 10).sp else size.sp,

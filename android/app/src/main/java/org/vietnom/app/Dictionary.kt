@@ -6,11 +6,13 @@ import org.json.JSONObject
 import java.text.Normalizer
 import java.util.Locale
 
-data class Conversion(val text: String, val foreign: Int, val unknown: Int)
+data class Conversion(val tokens: List<Token>, val foreign: Int, val unknown: Int)
+
+data class Token(val start: Int, val end: Int, val options: List<String>)
 
 class Dictionary(assets: AssetManager) {
     private val vi = Locale("vi")
-    private val entries = HashMap<String, String>()
+    private val entries = HashMap<String, List<String>>()
     private val singles = HashSet<String>()
     private val lengths: List<Int>
     private val word = Regex("""\p{L}+""")
@@ -25,8 +27,9 @@ class Dictionary(assets: AssetManager) {
         fun add(pair: JSONArray) {
             val key = nfc(pair.getString(0)).lowercase(vi)
             if (key.isEmpty()) return
-            entries[key] = pair.getString(1).trimStart('【','〖').trimEnd('】','〗')
-                .substringBefore('/').substringBefore('（').trim()
+            val values = pair.getString(1).trimStart('【','〖').trimEnd('】','〗')
+                .split('/').map { it.substringBefore('（').trim() }.filter { it.isNotBlank() }
+            if (values.isNotEmpty()) entries[key] = (values + entries[key].orEmpty()).distinct()
             if (' ' !in key) singles.add(key)
         }
         val base = JSONArray(assets.open("base-nom.json").bufferedReader().use { it.readText() })
@@ -45,53 +48,57 @@ class Dictionary(assets: AssetManager) {
 
     fun convert(input: String): Conversion {
         val source = nfc(input)
-        val lower = source.lowercase(vi)
-        val out = StringBuilder()
+        val tokens = mutableListOf<Token>()
         var foreign = 0
         var unknown = 0
         var i = 0
         while (i < source.length) {
-            val size = lengths.firstOrNull { len ->
-                val end = i + len
-                end <= source.length && (end == source.length ||
-                    !source[end - 1].isLetter() || !source[end].isLetter()) &&
-                    lower.substring(i, end) in entries
+            val start = i
+            val key = lengths.firstNotNullOfOrNull { len ->
+                val end = start + len
+                if (end > source.length || (end < source.length &&
+                        source[end - 1].isLetter() && source[end].isLetter())) null
+                else source.substring(start, end).lowercase(vi).takeIf { it.length == len && it in entries }
             }
-            if (size != null) {
-                out.append(entries.getValue(lower.substring(i, i + size)))
-                i += size
-            } else {
-                val token = word.matchAt(source, i)?.value
-                if (token == null) out.append(source[i++])
-                else {
-                    if (vietnamese(token)) unknown++ else foreign++
-                    out.append(token)
-                    i += token.length
+            if (key == null) {
+                val raw = word.matchAt(source, start)?.value
+                if (raw != null) {
+                    if (vietnamese(raw)) unknown++ else foreign++
                 }
+                val value = raw ?: source.substring(start, source.offsetByCodePoints(start, 1))
+                i += value.length
+                if (value != " " && value != "\t") tokens.add(Token(start, i, listOf(value)))
+                continue
             }
+            i += key.length
+            val options = entries.getValue(key)
+            val first = options.first()
+            val words = word.findAll(source.substring(start, i)).toList()
+            // Allow changing one syllable inside a matched compound without losing its default.
+            if (options.size == 1 && words.size > 1 && words.size == first.codePointCount(0, first.length)) {
+                words.forEachIndexed { index, part ->
+                    val glyph = first.substring(first.offsetByCodePoints(0, index), first.offsetByCodePoints(0, index+1))
+                    val alternatives = entries[part.value.lowercase(vi)].orEmpty()
+                    tokens.add(Token(start + part.range.first, start + part.range.last + 1,
+                        (listOf(glyph) + alternatives).distinct()))
+                }
+            } else tokens.add(Token(start, i, options))
         }
-        return Conversion(out.toString().replace(Regex("[ \t]+"), ""), foreign, unknown)
+        return Conversion(tokens, foreign, unknown)
     }
 
     fun segments(input: String): String {
+        val source = nfc(input)
         val parts = JSONArray()
-        var last: JSONObject? = null
-        for (m in Regex("""\p{L}+|[^\p{L}]+""").findAll(nfc(input))) {
+        val units = Regex("""[\p{L}\p{M}]+|\p{N}+(?:[.,]\p{N}+)*""").findAll(source).toList()
+        units.forEachIndexed { i, m ->
             val key = m.value.lowercase(vi)
-            val prev = last
-            val type = when {
-                !word.matches(key) -> prev?.getString("type") ?: "vietnamese"
-                key in singles || vietnamese(key) || aliases.any { (a,b) ->
-                    a in key && key.replaceFirst(a,b) in singles
-                } -> "vietnamese"
-                else -> "foreign"
-            }
-            if (prev != null && prev.getString("type") == type)
-                prev.put("text", prev.getString("text") + m.value)
-            else {
-                last = JSONObject().put("type", type).put("text", m.value)
-                parts.put(last)
-            }
+            val foreign = word.matches(key) && key !in singles && !vietnamese(key) &&
+                aliases.none { (a,b) -> a in key && key.replaceFirst(a,b) in singles }
+            val until = units.getOrNull(i+1)?.range?.first ?: source.length
+            parts.put(JSONObject().put("type", if (foreign) "foreign" else "vietnamese")
+                .put("start", m.range.first).put("end", m.range.last + 1)
+                .put("text", source.substring(m.range.first, until).trim()))
         }
         return parts.toString()
     }
