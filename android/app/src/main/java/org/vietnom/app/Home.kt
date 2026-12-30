@@ -63,25 +63,14 @@ private fun About() {
     val uri = LocalUriHandler.current
     Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(14.dp)) {
         Text("越喃 · Việt Nôm", style = MaterialTheme.typography.headlineMedium)
-        Text("2.0.0-alpha04   /   汉喃转换实验室")
-        Text("让越南语，回到汉喃字的笔画里。", style = MaterialTheme.typography.titleLarge)
-        Text("输入现代越南语，获得汉喃转换建议，并聆听越南语读音。")
-        listOf("常用字优先" to "同一个国语字可对应多个汉喃字，默认显示词典中的首选常用字。",
-            "关于读音" to "越南语使用内置模型离线朗读。外来词交给手机系统语音，联网情况取决于系统语音服务。",
-            "生僻字显示" to "内置 Han-Nom Khai 字体，支持部分 Unicode 扩展区字符。"
-        ).forEach { (title, detail) ->
-            ElevatedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(18.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium)
-                    Text(detail, Modifier.padding(top = 6.dp))
-                }
-            }
-        }
+        Text("2.0.0-alpha05   /   汉喃转换实验室")
+        InfoDeck()
         Text("词典资料仅供研究与教育使用")
         TextButton({ uri.openUri("https://www.hannom-rcv.org/converter/?uiLang=zh") }) {
-            Text("词典来源 · 汉喃研究与应用会转换器 ↗")
+            LinkMark()
+            Text("词典来源 · 汉喃研究与应用会转换器")
         }
-        TextButton({ uri.openUri("https://github.com/villager1314/Viet-Nom") }) { Text("GitHub · Viet-Nom ↗") }
+        TextButton({ uri.openUri("https://github.com/villager1314/Viet-Nom") }) { LinkMark(); Text("GitHub · Viet-Nom") }
     }
 }
 
@@ -206,6 +195,44 @@ private fun Translator(speech: SpeechState, initial: String, size: Float, stop: 
         }
     }
     val output = display.text
+    val context = LocalContext.current
+    val glyphPattern = remember { Regex("""(?s).\p{M}*""") }
+    val glyphs = remember(output) { glyphPattern.findAll(output).toList() }
+    var selected by remember(output, normalized) { mutableIntStateOf(-1) }
+    val glyph = glyphs.getOrNull(selected)
+    if (glyph != null) {
+        val tokenIndex = offsets.indexOfLast { it <= glyph.range.first }
+        val start = offsets[tokenIndex]
+        val end = offsets.getOrNull(tokenIndex + 1) ?: output.length
+        AlertDialog(onDismissRequest = { selected = -1 },
+            title = { Text(glyph.value, fontFamily = font, fontSize = 42.sp) },
+            text = {
+                Column {
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(glyph.value))
+                        selected = -1
+                        android.widget.Toast.makeText(context, "已复制单字", android.widget.Toast.LENGTH_SHORT).show()
+                    }) { Text("复制这个字") }
+                    TextButton(onClick = {
+                        val paste = clipboard.getText()?.text?.trim().orEmpty()
+                        if (paste.isEmpty() || !glyphPattern.matches(paste)) {
+                            android.widget.Toast.makeText(context, "请先复制一个字", android.widget.Toast.LENGTH_SHORT).show()
+                        } else {
+                            val value = output.substring(start, glyph.range.first) + paste +
+                                output.substring(glyph.range.last + 1, end)
+                            choices = android.os.Bundle(choices).apply { putString(tokenIndex.toString(), value) }
+                            copied = false
+                            selected = -1
+                        }
+                    }) { Text("粘贴替换这个字") }
+                    if (choices.containsKey(tokenIndex.toString())) TextButton(onClick = {
+                        choices = android.os.Bundle(choices).apply { remove(tokenIndex.toString()) }
+                        copied = false
+                        selected = -1
+                    }) { Text("恢复原字") }
+                }
+            }, confirmButton = { TextButton({ selected = -1 }) { Text("取消") } })
+    }
     if (current != null) {
         AlertDialog(onDismissRequest = { picked = -1 },
             title = { Text(normalized.substring(current.start,current.end) + "  ·  " + (choices.getString(picked.toString()) ?: current.options.first()), fontFamily = font) },
@@ -240,6 +267,9 @@ private fun Translator(speech: SpeechState, initial: String, size: Float, stop: 
                     Text("展开越南语简写", Modifier.weight(1f))
                     Switch(expand, { expand = it; choices = android.os.Bundle(); picked = -1 }, enabled = label.isEmpty())
                 }
+                Text("让越南语，回到汉喃字的笔画里。",
+                    Modifier.padding(top = 8.dp, bottom = 10.dp), style = MaterialTheme.typography.titleMedium,
+                    color = colors.primary)
                 TextField(input, { if (it.length <= 800 && input != it) { input = it; choices = android.os.Bundle() } }, Modifier.fillMaxWidth(),
                     readOnly = label.isNotEmpty(),
                     visualTransformation = VisualTransformation { original ->
@@ -273,12 +303,19 @@ private fun Translator(speech: SpeechState, initial: String, size: Float, stop: 
                     Text("汉喃字 · Hán Nôm", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     TextButton(onClick = { large = !large }) { Text(if (large) "标准字" else "大字") }
                 }
-                if (tokens.any { it.options.size > 1 }) Text("点击下划线处换字", style = MaterialTheme.typography.labelMedium)
+                if (output.isNotEmpty()) Text("轻点下划线换字 · 长按单字复制或粘贴", style = MaterialTheme.typography.labelMedium)
                 Box {
                     Text(if (output.isEmpty()) AnnotatedString("转换结果会显示在这里") else display,
                         Modifier.fillMaxWidth().heightIn(min = 112.dp).padding(vertical = 12.dp)
                             .pointerInput(display.text, normalized, tokens) {
-                                detectTapGestures { point ->
+                                detectTapGestures(onLongPress = { point ->
+                                    val measured = layout
+                                    if (measured != null && measured.layoutInput.text.text == display.text) {
+                                        selected = glyphs.indexOfFirst { item ->
+                                            point in measured.getBoundingBox(item.range.first)
+                                        }
+                                    }
+                                }) { point ->
                                     val measured = layout ?: return@detectTapGestures
                                     if (measured.layoutInput.text.text != display.text) return@detectTapGestures
                                     val hit = offsets.indices.firstOrNull { n ->
