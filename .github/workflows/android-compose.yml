@@ -33,11 +33,6 @@ jobs:
           src=android/app/build/outputs/apk/release/app-release-unsigned.apk
           test -s "$src"
           mkdir -p dist
-          if [[ -z "$KEYSTORE" && -z "$STORE_PASS" ]]; then
-            echo "::warning::HanNom secrets not configured. Unsigned APK only."
-            cp "$src" dist/Viet-Nom-UNSIGNED.apk
-            exit 0
-          fi
           : "${KEYSTORE:?Missing HANNOM_KEYSTORE_BASE64}"
           : "${STORE_PASS:?Missing HANNOM_PASSWORD}"
           ks="$(mktemp "$RUNNER_TEMP/hannom.XXXXXX")"
