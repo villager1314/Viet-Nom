@@ -63,7 +63,7 @@ private fun About() {
     val uri = LocalUriHandler.current
     Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(14.dp)) {
         Text("越喃 · Việt Nôm", style = MaterialTheme.typography.headlineMedium)
-        Text("2.0.0-alpha07   /   汉喃转换实验室")
+        Text("2.0.0-alpha08   /   汉喃转换实验室")
         InfoDeck()
         Text("词典资料仅供研究与教育使用")
         TextButton({ uri.openUri("https://www.hannom-rcv.org/converter/?uiLang=zh") }) {
@@ -83,6 +83,18 @@ fun showHome(activity: MainActivity, speech: SpeechState, bridge: MainActivity.S
     if (selected != null && selected.length > 800)
         android.widget.Toast.makeText(activity,"已取选文前 800 个字符",android.widget.Toast.LENGTH_LONG).show()
     activity.setContent {
+        // Keep both assets alive while navigating between tabs.
+        val assets = activity.assets
+        var dictionary by remember { mutableStateOf<Dictionary?>(null) }
+        var failed by remember { mutableStateOf(false) }
+        var font by remember { mutableStateOf<FontFamily?>(null) }
+        LaunchedEffect(assets) {
+            font = withContext(Dispatchers.IO) {
+                runCatching { FontFamily(Typeface.createFromAsset(assets, "han-nom-khai.ttf")) }.getOrNull()
+            }
+            dictionary = withContext(Dispatchers.IO) { runCatching { Dictionary(assets) }.getOrNull() }
+            failed = dictionary == null
+        }
         var page by rememberSaveable { mutableIntStateOf(0) }
         var dynamic by remember { mutableStateOf(prefs.getBoolean("dynamic", true)) }
         var mode by remember { mutableIntStateOf(prefs.getInt("mode", 0)) }
@@ -113,7 +125,7 @@ fun showHome(activity: MainActivity, speech: SpeechState, bridge: MainActivity.S
                 Box(Modifier.padding(insets).consumeWindowInsets(insets).imePadding()) {
                     holder.SaveableStateProvider(page) {
                         when (page) {
-                            0 -> Translator(speech, initial, size, bridge::stop) { bridge.speakSegments(it, rate) }
+                            0 -> Translator(speech, initial, size, dictionary, font, failed, bridge::stop) { bridge.speakSegments(it, rate) }
                             1 -> Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
                                 Arrangement.spacedBy(16.dp)) {
                                 Text("设置", style = MaterialTheme.typography.headlineMedium)
@@ -152,24 +164,13 @@ fun showHome(activity: MainActivity, speech: SpeechState, bridge: MainActivity.S
 }
 
 @Composable
-private fun Translator(speech: SpeechState, initial: String, size: Float, stop: () -> Unit, speak: (String) -> Unit) {
-    val assets = LocalContext.current.assets
+private fun Translator(speech: SpeechState, initial: String, size: Float, dictionary: Dictionary?, font: FontFamily?, failed: Boolean, stop: () -> Unit, speak: (String) -> Unit) {
     val clipboard = LocalClipboardManager.current
     val colors = MaterialTheme.colorScheme
     var input by rememberSaveable { mutableStateOf(initial) }
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied, input) { if (copied) { delay(1400); copied = false } }
     var large by rememberSaveable { mutableStateOf(false) }
-    var dictionary by remember { mutableStateOf<Dictionary?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    var font by remember { mutableStateOf<FontFamily?>(null) }
-    LaunchedEffect(assets) {
-        font = withContext(Dispatchers.IO) {
-            runCatching { FontFamily(Typeface.createFromAsset(assets, "han-nom-khai.ttf")) }.getOrNull()
-        }
-        dictionary = withContext(Dispatchers.IO) { runCatching { Dictionary(assets) }.getOrNull() }
-        failed = dictionary == null
-    }
     val engine = dictionary
 
     val label = speech.label
