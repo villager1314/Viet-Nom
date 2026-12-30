@@ -46,6 +46,10 @@ class Dictionary(assets: AssetManager) {
         return syllable.matches(plain.lowercase(vi))
     }
 
+    // Each CJK base and its optional variation selector occupy one tap target.
+    private val cluster = Regex("""(?s).\p{M}*""")
+    private fun glyphs(value: String) = cluster.findAll(value).map { it.value }.toList()
+
     fun convert(input: String): Conversion {
         val source = nfc(input)
         val tokens = mutableListOf<Token>()
@@ -72,17 +76,20 @@ class Dictionary(assets: AssetManager) {
             }
             i += key.length
             val options = entries.getValue(key)
-            val first = options.first()
             val words = word.findAll(source.substring(start, i)).toList()
-            // Allow changing one syllable inside a matched compound without losing its default.
-            if (options.size == 1 && words.size > 1 && words.size == first.codePointCount(0, first.length)) {
-                words.forEachIndexed { index, part ->
-                    val glyph = first.substring(first.offsetByCodePoints(0, index), first.offsetByCodePoints(0, index+1))
-                    val alternatives = entries[part.value.lowercase(vi)].orEmpty()
-                    tokens.add(Token(start + part.range.first, start + part.range.last + 1,
-                        (listOf(glyph) + alternatives).distinct()))
+            val variants = options.map { glyphs(it) }
+            val count = variants.first().size
+            val aligned = words.size == count
+            for (position in 0 until count) {
+                val part = if (aligned) words[position] else null
+                val startAt = part?.let { start + it.range.first } ?: start
+                val endAt = part?.let { start + it.range.last + 1 } ?: i
+                val candidates = variants.filter { it.size == count }.map { it[position] }.toMutableList()
+                if (part != null && words.size > 1) {
+                    candidates += entries[part.value.lowercase(vi)].orEmpty().filter { glyphs(it).size == 1 }
                 }
-            } else tokens.add(Token(start, i, options))
+                tokens.add(Token(startAt, endAt, candidates.distinct()))
+            }
         }
         return Conversion(tokens, foreign, unknown)
     }

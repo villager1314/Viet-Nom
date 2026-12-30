@@ -12,6 +12,8 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextDecoration
 import java.text.Normalizer
 import android.content.Intent
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.activity.compose.BackHandler
@@ -61,7 +63,7 @@ private fun About() {
     val uri = LocalUriHandler.current
     Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(14.dp)) {
         Text("越喃 · Việt Nôm", style = MaterialTheme.typography.headlineMedium)
-        Text("2.0.0-alpha03   /   汉喃转换实验室")
+        Text("2.0.0-alpha04   /   汉喃转换实验室")
         Text("让越南语，回到汉喃字的笔画里。", style = MaterialTheme.typography.titleLarge)
         Text("输入现代越南语，获得汉喃转换建议，并聆听越南语读音。")
         listOf("常用字优先" to "同一个国语字可对应多个汉喃字，默认显示词典中的首选常用字。",
@@ -174,9 +176,15 @@ private fun Translator(speech: SpeechState, initial: String, size: Float, stop: 
         failed = dictionary == null
     }
     val engine = dictionary
-    val result = remember(input, engine) { engine?.convert(input) }
+
     val label = speech.label
-    val normalized = remember(input) { Normalizer.normalize(input, Normalizer.Form.NFC) }
+    var expand by rememberSaveable { mutableStateOf(true) }
+    val rawInput = remember(input) { Normalizer.normalize(input, Normalizer.Form.NFC) }
+    val expanded = remember(rawInput, expand) { Abbreviations.expand(rawInput, expand) }
+    val normalized = expanded.text
+    val result = remember(normalized, engine) { engine?.convert(normalized) }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val offsets = mutableListOf<Int>()
     val tokens = result?.tokens.orEmpty()
     var choices by rememberSaveable { mutableStateOf(android.os.Bundle()) }
     var picked by remember(input) { mutableIntStateOf(-1) }
@@ -188,10 +196,11 @@ private fun Translator(speech: SpeechState, initial: String, size: Float, stop: 
         tokens.forEachIndexed { index, token ->
             val value = choices.getString(index.toString()) ?: token.options.first()
             val offset = length
+            offsets.add(offset)
             append(value)
             if (token.options.size > 1) {
                 addStyle(SpanStyle(textDecoration = TextDecoration.Underline), offset, length)
-                addLink(LinkAnnotation.Clickable("change$index") { picked = index }, offset, length)
+                addStringAnnotation("candidate", index.toString(), offset, length)
             }
             if (token.start < until && token.end > from) addStyle(highlight, offset, length)
         }
@@ -199,7 +208,7 @@ private fun Translator(speech: SpeechState, initial: String, size: Float, stop: 
     val output = display.text
     if (current != null) {
         AlertDialog(onDismissRequest = { picked = -1 },
-            title = { Text(normalized.substring(current.start,current.end)) },
+            title = { Text(normalized.substring(current.start,current.end) + "  ·  " + (choices.getString(picked.toString()) ?: current.options.first()), fontFamily = font) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     current.options.chunked(4).forEach { row ->
@@ -227,12 +236,16 @@ private fun Translator(speech: SpeechState, initial: String, size: Float, stop: 
                     Text("国语字 · Tiếng Việt", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     TextButton(onClick = { input = ""; choices = android.os.Bundle() }, enabled = label.isEmpty() && input.isNotEmpty()) { Text("清空") }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("展开越南语简写", Modifier.weight(1f))
+                    Switch(expand, { expand = it; choices = android.os.Bundle(); picked = -1 }, enabled = label.isEmpty())
+                }
                 TextField(input, { if (it.length <= 800 && input != it) { input = it; choices = android.os.Bundle() } }, Modifier.fillMaxWidth(),
                     readOnly = label.isNotEmpty(),
                     visualTransformation = VisualTransformation { original ->
                         val styled = buildAnnotatedString {
                             append(original)
-                            if (from >= 0 && until <= original.length && until > from) addStyle(highlight, from, until)
+                            if (from >= 0 && until <= normalized.length && until > from && original.text == rawInput) addStyle(highlight, expanded.starts[from], expanded.ends[until - 1])
                         }
                         TransformedText(styled, OffsetMapping.Identity)
                     },
@@ -240,9 +253,11 @@ private fun Translator(speech: SpeechState, initial: String, size: Float, stop: 
                     placeholder = { Text("输入越南语，试试 Việt Nam") },
                     colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent,
                         unfocusedContainerColor = Color.Transparent))
+                if (normalized != rawInput) Text(normalized, Modifier.padding(top = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium, color = colors.primary)
                 Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (from >= 0 && until in (from+1)..normalized.length) normalized.substring(from, until) else "${input.length} / 800", Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.labelLarge)
-                    FilledTonalButton(onClick = { if (label.isNotEmpty()) stop() else engine?.let { input = normalized; speak(it.segments(normalized)) } },
+                    FilledTonalButton(onClick = { if (label.isNotEmpty()) stop() else engine?.let { input = rawInput; speak(it.segments(normalized)) } },
                         enabled = label.isNotEmpty() || (engine != null && input.isNotBlank())) {
                         if (label.isEmpty()) Icon(Icons.Default.PlayArrow, null)
                         Text(if (label.isEmpty()) "朗读" else "$label · 停止")
@@ -261,7 +276,18 @@ private fun Translator(speech: SpeechState, initial: String, size: Float, stop: 
                 if (tokens.any { it.options.size > 1 }) Text("点击下划线处换字", style = MaterialTheme.typography.labelMedium)
                 Box {
                     Text(if (output.isEmpty()) AnnotatedString("转换结果会显示在这里") else display,
-                        Modifier.fillMaxWidth().heightIn(min = 112.dp).padding(vertical = 12.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 112.dp).padding(vertical = 12.dp)
+                            .pointerInput(display.text, normalized, tokens) {
+                                detectTapGestures { point ->
+                                    val measured = layout ?: return@detectTapGestures
+                                    if (measured.layoutInput.text.text != display.text) return@detectTapGestures
+                                    val hit = offsets.indices.firstOrNull { n ->
+                                        point in measured.getBoundingBox(offsets[n])
+                                    } ?: return@detectTapGestures
+                                    if (tokens[hit].options.size > 1) picked = hit
+                                }
+                            },
+                        onTextLayout = { layout = it },
                         fontFamily = if (output.isEmpty()) null else font,
                         fontSize = if (output.isEmpty()) 16.sp else if (large) (size + 10).sp else size.sp,
                         lineHeight = (size + if (large) 24 else 14).sp)
