@@ -34,7 +34,17 @@ public class MainActivity extends ComponentActivity {
   @Override public void onCreate(Bundle state){
     super.onCreate(state);
     HomeKt.showHome(this, speech, new SpeechBridge());
-    systemTts=new TextToSpeech(this,status->{if(status==TextToSpeech.SUCCESS){int result=systemTts.setLanguage(Locale.ENGLISH);if(result==TextToSpeech.LANG_MISSING_DATA||result==TextToSpeech.LANG_NOT_SUPPORTED)systemTts.setLanguage(Locale.getDefault());systemTts.setSpeechRate(.9f);systemTts.setOnUtteranceProgressListener(new UtteranceProgressListener(){public void onStart(String id){JSONObject item=ranges.get(id);if(item!=null) mark(item);}public void onDone(String id){CountDownLatch l=speechWaiters.remove(id);if(l!=null)l.countDown();}public void onError(String id){onDone(id);}});systemTtsReady=true;}});
+    systemTts=new TextToSpeech(this,status->{if(status==TextToSpeech.SUCCESS){int result=systemTts.setLanguage(Locale.ENGLISH);if(result==TextToSpeech.LANG_MISSING_DATA||result==TextToSpeech.LANG_NOT_SUPPORTED)systemTts.setLanguage(Locale.getDefault());systemTts.setSpeechRate(.9f);systemTts.setOnUtteranceProgressListener(new UtteranceProgressListener(){public void onStart(String id){JSONObject item=ranges.get(id);if(item!=null) mark(item.optJSONArray("words").optJSONObject(0));}
+      @Override public void onRangeStart(String id,int start,int end,int frame){
+        JSONObject item=ranges.get(id);
+        if(item==null)return;
+        int offset=item.optInt("start")+start;
+        JSONArray words=item.optJSONArray("words");
+        for(int i=0;i<words.length();i++){
+          JSONObject word=words.optJSONObject(i);
+          if(word.optInt("end")>offset){mark(word);break;}
+        }
+      }public void onDone(String id){CountDownLatch l=speechWaiters.remove(id);if(l!=null)l.countDown();}public void onError(String id){onDone(id);}});systemTtsReady=true;}});
   }
 
   private void toast(String text){runOnUiThread(()->Toast.makeText(this,text,Toast.LENGTH_LONG).show());}
@@ -74,9 +84,28 @@ public class MainActivity extends ComponentActivity {
     int bytes=Math.max(2,pcm.length*2);
     track=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(a.getSampleRate()).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()).setBufferSizeInBytes(bytes).setTransferMode(AudioTrack.MODE_STATIC).build();
     int written=track.write(pcm,0,pcm.length,AudioTrack.WRITE_BLOCKING);if(written<=0)throw new IllegalStateException("AudioTrack write failed: "+written);
-    track.play();mark(item);
-    while(!cancelled&&track.getPlayState()==AudioTrack.PLAYSTATE_PLAYING&&track.getPlaybackHeadPosition()<written-1){try{Thread.sleep(40);}catch(InterruptedException e){Thread.currentThread().interrupt();break;}}
-    try{track.stop();track.release();}catch(Exception ignored){}track=null;
+    // OfflineTts provides PCM without word timestamps. Follow the playback head
+    // without pausing or splitting the waveform to change the highlighted word.
+    JSONArray words=item.optJSONArray("words");
+    int total=item.optInt("weight");
+    int current=-1;
+    try {
+      if(cancelled)return;
+      track.play();
+      while(!cancelled && track.getPlayState()==AudioTrack.PLAYSTATE_PLAYING){
+        int frame=track.getPlaybackHeadPosition();
+        int next=current;
+        while(next+1<words.length() &&
+              (long)words.optJSONObject(next+1).optInt("at")*written <= (long)frame*total) next++;
+        if(next!=current){current=next;mark(words.optJSONObject(current));}
+        if(frame>=written-1)break;
+        try{Thread.sleep(24);}catch(InterruptedException e){Thread.currentThread().interrupt();break;}
+      }
+    } finally {
+      try{track.stop();}catch(IllegalStateException ignored){}
+      track.release();
+      track=null;
+    }
   }
 
   private void setSpeechUi(boolean busy,String label){
@@ -123,7 +152,7 @@ public class MainActivity extends ComponentActivity {
               ranges.put(id,item);
               runOnUiThread(()->{
                 if(cancelled){latch.countDown();return;}
-                systemTts.setSpeechRate(speed);
+                systemTts.setSpeechRate(speed * (.9f / .93f));
                 if(systemTts.speak(text,TextToSpeech.QUEUE_FLUSH,null,id)==TextToSpeech.ERROR)latch.countDown();
               });
               latch.await(30,TimeUnit.SECONDS);

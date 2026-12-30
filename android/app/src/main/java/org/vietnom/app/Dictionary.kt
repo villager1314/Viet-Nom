@@ -98,15 +98,39 @@ class Dictionary(assets: AssetManager) {
         val source = nfc(input)
         val parts = JSONArray()
         val units = Regex("""[\p{L}\p{M}]+|\p{N}+(?:[.,]\p{N}+)*""").findAll(source).toList()
+        var groupStart = 0
+        var engine = ""
+        var words = JSONArray()
+        var weight = 0
+        fun flush(end: Int) {
+            if (words.length() == 0) return
+            parts.put(JSONObject().put("type", engine).put("start", groupStart)
+                .put("text", source.substring(groupStart, end))
+                .put("words", words).put("weight", weight))
+            words = JSONArray()
+            weight = 0
+            groupStart = end
+        }
         units.forEachIndexed { i, m ->
             val key = m.value.lowercase(vi)
             val foreign = word.matches(key) && key !in singles && !vietnamese(key) &&
                 aliases.none { (a,b) -> a in key && key.replaceFirst(a,b) in singles }
             val until = units.getOrNull(i+1)?.range?.first ?: source.length
-            parts.put(JSONObject().put("type", if (foreign) "foreign" else "vietnamese")
-                .put("start", m.range.first).put("end", m.range.last + 1)
-                .put("text", source.substring(m.range.first, until).trim()))
+            val type = if (foreign) "foreign" else "vietnamese"
+            if (type != engine || m.range.first - groupStart >= 300) flush(m.range.first)
+            engine = type
+            val end = m.range.last + 1
+            val gap = source.substring(end, until)
+            val sentence = gap.any { it in ".!?…\n" }
+            words.put(JSONObject().put("start", m.range.first).put("end", end).put("at", weight))
+            weight += 8 + m.value.length.coerceAtMost(9) + when {
+                sentence -> 11
+                gap.any { it in ",;:" } -> 6
+                else -> 0
+            }
+            if (sentence && until - groupStart >= 140) flush(until)
         }
+        flush(source.length)
         return parts.toString()
     }
 }

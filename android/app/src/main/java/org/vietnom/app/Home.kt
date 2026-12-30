@@ -63,7 +63,7 @@ private fun About() {
     val uri = LocalUriHandler.current
     Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(14.dp)) {
         Text("越喃 · Việt Nôm", style = MaterialTheme.typography.headlineMedium)
-        Text("2.0.0-alpha05   /   汉喃转换实验室")
+        Text("2.0.0-alpha06   /   汉喃转换实验室")
         InfoDeck()
         Text("词典资料仅供研究与教育使用")
         TextButton({ uri.openUri("https://www.hannom-rcv.org/converter/?uiLang=zh") }) {
@@ -132,7 +132,13 @@ fun showHome(activity: MainActivity, speech: SpeechState, bridge: MainActivity.S
                                 Text("汉喃字号   ${size.toInt()} sp")
                                 Slider(size, { size = it }, valueRange = 20f..48f, steps = 13,
                                     onValueChangeFinished = { prefs.edit().putFloat("size", size).apply() })
-                                Text("朗读速度   %.2f ×".format(rate))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("朗读速度   %.2f ×".format(rate), Modifier.weight(1f))
+                                    TextButton({
+                                        rate = .93f
+                                        prefs.edit().putFloat("rate", rate).apply()
+                                    }) { Text("恢复原速") }
+                                }
                                 Slider(rate, { rate = it }, valueRange = .6f..1.5f,
                                     onValueChangeFinished = { prefs.edit().putFloat("rate", rate).apply() })
                             }
