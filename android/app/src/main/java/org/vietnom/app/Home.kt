@@ -63,7 +63,7 @@ private fun About() {
     val uri = LocalUriHandler.current
     Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(14.dp)) {
         Text("越喃 · Việt Nôm", style = MaterialTheme.typography.headlineMedium)
-        Text("2.0.0-alpha06   /   汉喃转换实验室")
+        Text("2.0.0-alpha07   /   汉喃转换实验室")
         InfoDeck()
         Text("词典资料仅供研究与教育使用")
         TextButton({ uri.openUri("https://www.hannom-rcv.org/converter/?uiLang=zh") }) {
@@ -273,9 +273,6 @@ private fun Translator(speech: SpeechState, initial: String, size: Float, stop: 
                     Text("展开越南语简写", Modifier.weight(1f))
                     Switch(expand, { expand = it; choices = android.os.Bundle(); picked = -1 }, enabled = label.isEmpty())
                 }
-                Text("让越南语，回到汉喃字的笔画里。",
-                    Modifier.padding(top = 8.dp, bottom = 10.dp), style = MaterialTheme.typography.titleMedium,
-                    color = colors.primary)
                 TextField(input, { if (it.length <= 800 && input != it) { input = it; choices = android.os.Bundle() } }, Modifier.fillMaxWidth(),
                     readOnly = label.isNotEmpty(),
                     visualTransformation = VisualTransformation { original ->
@@ -357,11 +354,15 @@ private fun Translator(speech: SpeechState, initial: String, size: Float, stop: 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 720.dp
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), gap) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                .background(androidx.compose.ui.graphics.lerp(colors.primary, Color.Black, 0.62f))
+                .padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Image(painterResource(R.drawable.nom_logo), null, Modifier.size(60.dp).clip(RoundedCornerShape(16.dp)))
                 Column {
-                    Text("越喃 · Việt Nôm", style = MaterialTheme.typography.headlineSmall, color = colors.primary)
-                    Text("CHỮ NÔM  ·  𡦂喃", fontFamily = font, style = MaterialTheme.typography.titleMedium)
+                    Text("越喃 · Việt Nôm", style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                    Text("让越南语，回到汉喃字的笔画里。",
+                        color = Color.White, style = MaterialTheme.typography.bodyMedium)
                 }
             }
             if (wide) Row(Modifier.fillMaxWidth(), horizontalArrangement = gap) {
