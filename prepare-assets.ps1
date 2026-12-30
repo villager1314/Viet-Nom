@@ -34,3 +34,20 @@ try {
     [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($entry), $dest, $true)
   }
 } finally { $zip.Dispose() }
+
+# Unmodified Vietnamese Zipformer model, hynt / CC BY-NC-ND 4.0
+$asr = 'sherpa-onnx-zipformer-vi-30M-int8-2026-02-09'
+$archive = Join-Path $download "$asr.tar.bz2"
+if (!(Test-Path $archive)) {
+    Invoke-WebRequest "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$asr.tar.bz2" -OutFile $archive
+}
+if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'da8b637947091829d7ee9eda23da2a4ec7caa399233a3f4e34eb719fb2ea6b9b') {
+    throw 'Unexpected Vietnamese ASR archive'
+}
+tar -xf $archive -C $download
+if ($LASTEXITCODE -ne 0) { throw 'Cannot extract ASR model' }
+$target = Join-Path $root 'android/app/src/main/assets/vi-asr'
+New-Item -ItemType Directory -Force $target | Out-Null
+foreach ($file in @('encoder.int8.onnx','decoder.onnx','joiner.int8.onnx','tokens.txt','README.md','bpe.model')) {
+    Copy-Item (Join-Path $download "$asr/$file") $target -Force
+}

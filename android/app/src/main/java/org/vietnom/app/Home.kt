@@ -63,9 +63,17 @@ private fun About() {
     val uri = LocalUriHandler.current
     Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(14.dp)) {
         Text("越喃 · Việt Nôm", style = MaterialTheme.typography.headlineMedium)
-        Text("2.0.0-alpha08   /   汉喃转换实验室")
+        Text("2.0.0-alpha09   /   汉喃转换实验室")
         InfoDeck()
         Text("词典资料仅供研究与教育使用")
+        TextButton({ uri.openUri("https://huggingface.co/hynt/Zipformer-30M-RNNT-6000h") }) {
+            LinkMark()
+            Text("越南语识别 · hynt / ZipFormer 30M")
+        }
+        TextButton({ uri.openUri("https://creativecommons.org/licenses/by-nc-nd/4.0/") }) {
+            LinkMark()
+            Text("模型许可 · CC BY-NC-ND 4.0")
+        }
         TextButton({ uri.openUri("https://www.hannom-rcv.org/converter/?uiLang=zh") }) {
             LinkMark()
             Text("词典来源 · 汉喃研究与应用会转换器")
@@ -77,8 +85,11 @@ private fun About() {
 fun showHome(activity: MainActivity, speech: SpeechState, bridge: MainActivity.SpeechBridge) {
     activity.enableEdgeToEdge()
     val prefs = activity.getSharedPreferences("reader", 0)
-    val selected = if (activity.intent.action == Intent.ACTION_PROCESS_TEXT)
-        activity.intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString() else null
+    val selected = when (activity.intent.action) {
+        Intent.ACTION_PROCESS_TEXT -> activity.intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
+        Intent.ACTION_SEND -> activity.intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
+        else -> null
+    }?.toString()
     val initial = selected?.take(800)?.dropLastWhile { it.isHighSurrogate() } ?: sample
     if (selected != null && selected.length > 800)
         android.widget.Toast.makeText(activity,"已取选文前 800 个字符",android.widget.Toast.LENGTH_LONG).show()
@@ -125,7 +136,7 @@ fun showHome(activity: MainActivity, speech: SpeechState, bridge: MainActivity.S
                 Box(Modifier.padding(insets).consumeWindowInsets(insets).imePadding()) {
                     holder.SaveableStateProvider(page) {
                         when (page) {
-                            0 -> Translator(speech, initial, size, dictionary, font, failed, bridge::stop) { bridge.speakSegments(it, rate) }
+                            0 -> Translator(speech, initial, selected == null, size, dictionary, font, failed, bridge::stop) { bridge.speakSegments(it, rate) }
                             1 -> Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
                                 Arrangement.spacedBy(16.dp)) {
                                 Text("设置", style = MaterialTheme.typography.headlineMedium)
@@ -164,10 +175,11 @@ fun showHome(activity: MainActivity, speech: SpeechState, bridge: MainActivity.S
 }
 
 @Composable
-private fun Translator(speech: SpeechState, initial: String, size: Float, dictionary: Dictionary?, font: FontFamily?, failed: Boolean, stop: () -> Unit, speak: (String) -> Unit) {
+private fun Translator(speech: SpeechState, initial: String, isExample: Boolean, size: Float, dictionary: Dictionary?, font: FontFamily?, failed: Boolean, stop: () -> Unit, speak: (String) -> Unit) {
     val clipboard = LocalClipboardManager.current
     val colors = MaterialTheme.colorScheme
     var input by rememberSaveable { mutableStateOf(initial) }
+    var demo by rememberSaveable { mutableStateOf(initial == sample && isExample) }
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied, input) { if (copied) { delay(1400); copied = false } }
     var large by rememberSaveable { mutableStateOf(false) }
@@ -263,19 +275,29 @@ private fun Translator(speech: SpeechState, initial: String, size: Float, dictio
     }
     val gap = Arrangement.spacedBy(16.dp)
     val shape = RoundedCornerShape(28.dp)
+    var dictating by remember { mutableStateOf(false) }
     val editor: @Composable (Modifier) -> Unit = { modifier ->
         Surface(modifier, shape = shape, color = colors.surfaceContainerLow) {
             Column(Modifier.padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("国语字 · Tiếng Việt", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    TextButton(onClick = { input = ""; choices = android.os.Bundle() }, enabled = label.isEmpty() && input.isNotEmpty()) { Text("清空") }
+                    VoiceButton(enabled = label.isEmpty(), onBusy = { dictating = it }) { words ->
+                        val previous = if (demo) "" else input.trimEnd()
+                        demo = false
+                        val joined = if (previous.isEmpty()) words else "$previous $words"
+                        if (joined.length > 800) android.widget.Toast.makeText(context, "最多保留 800 个字符", android.widget.Toast.LENGTH_LONG).show()
+                        input = joined.take(800).dropLastWhile { it.isHighSurrogate() }
+                        choices = android.os.Bundle()
+                        copied = false
+                    }
+                    TextButton(onClick = { input = ""; choices = android.os.Bundle() }, enabled = !dictating && label.isEmpty() && input.isNotEmpty()) { Text("清空") }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("展开越南语简写", Modifier.weight(1f))
                     Switch(expand, { expand = it; choices = android.os.Bundle(); picked = -1 }, enabled = label.isEmpty())
                 }
-                TextField(input, { if (it.length <= 800 && input != it) { input = it; choices = android.os.Bundle() } }, Modifier.fillMaxWidth(),
-                    readOnly = label.isNotEmpty(),
+                TextField(input, { if (it.length <= 800 && input != it) { input = it; demo = false; choices = android.os.Bundle() } }, Modifier.fillMaxWidth(),
+                    readOnly = dictating || label.isNotEmpty(),
                     visualTransformation = VisualTransformation { original ->
                         val styled = buildAnnotatedString {
                             append(original)
@@ -292,7 +314,7 @@ private fun Translator(speech: SpeechState, initial: String, size: Float, dictio
                 Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (from >= 0 && until in (from+1)..normalized.length) normalized.substring(from, until) else "${input.length} / 800", Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.labelLarge)
                     FilledTonalButton(onClick = { if (label.isNotEmpty()) stop() else engine?.let { input = rawInput; speak(it.segments(normalized)) } },
-                        enabled = label.isNotEmpty() || (engine != null && input.isNotBlank())) {
+                        enabled = label.isNotEmpty() || (!dictating && engine != null && input.isNotBlank())) {
                         if (label.isEmpty()) Icon(Icons.Default.PlayArrow, null)
                         Text(if (label.isEmpty()) "朗读" else "$label · 停止")
                     }
